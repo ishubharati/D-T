@@ -1,87 +1,145 @@
 import os
 import sys
+import time
+import cv2
 import torch
-from huggingface_hub import hf_hub_download
 from ultralytics import YOLO
 
 
-def run_workstation_training(data_yaml_path, project_dir, run_name):
-    # ==============================================================================
-    # 🕵️‍♂️ 1. HARDWARE & ENVIRONMENT DEPLOYMENT LOCK
-    # ==============================================================================
-    print("🖥️ Initializing Workstation Training Infrastructure...")
+def run_real_world_verification(weights_path, video_path, output_path, show_live=False):
+    print("==============================================================================")
+    print("🖥️  LAUNCHING LOCAL WORKSTATION TRACKING DEPLOYMENT ENGINE")
+    print("==============================================================================")
 
     if not torch.cuda.is_available():
-        print("❌ ERROR: PyTorch cannot detect your GPU.")
-        print("Verify your CUDA toolkit version and NVIDIA drivers inside your PyCharm environment.")
+        print("❌ ERROR: CUDA GPU infrastructure not detected by PyTorch environment.")
         sys.exit(1)
 
-    device_name = torch.cuda.get_device_name(0)
-    print(f"🚀 Hardware Target Locked: {device_name} (12GB VRAM + 128GB System RAM Active)")
+    print(f"🚀 Workstation GPU Latched: {torch.cuda.get_device_name(0)}")
 
-    # Verify dataset configuration layout
-    if not os.path.exists(data_yaml_path):
-        raise FileNotFoundError(f"Dataset data.yaml file missing at target path: {data_yaml_path}")
+    if not os.path.exists(weights_path):
+        raise FileNotFoundError(f"Target weights asset not found at local destination: {weights_path}")
+    if not os.path.exists(video_path):
+        raise FileNotFoundError(f"Source video footage file asset missing at: {video_path}")
 
-    # ==============================================================================
-    # 📡 2. BASE WEIGHTS LOCALIZATION & BACKBONE LOCKING
-    # ==============================================================================
-    HF_REPO_M = "erbayat/yolov11m-visdrone"
-    HF_FILE_M = "yolo11m-visdrone.pt"
+    # Ensure output folder path exists cleanly
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
 
-    print(f"\n📡 Down-streaming base VisDrone Medium weights from Hugging Face ({HF_REPO_M})...")
-    # This automatically stores weights securely in your local user profile cache directory
-    local_weights_m = hf_hub_download(repo_id=HF_REPO_M, filename=HF_FILE_M)
-    print(f"✅ Pre-trained feature baseline localized at: {local_weights_m}")
+    print("🧠 Loading sequence-regularized model weights...")
+    model = YOLO(weights_path)
 
-    model = YOLO(local_weights_m)
+    # Read clip baseline dimensions
+    cap_meta = cv2.VideoCapture(video_path)
+    total_frames = int(cap_meta.get(cv2.CAP_PROP_FRAME_COUNT))
+    fps = int(cap_meta.get(cv2.CAP_PROP_FPS))
+    width = int(cap_meta.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap_meta.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    cap_meta.release()
 
-    # ==============================================================================
-    # 🚀 3. ANTIDOTE TRAINING PIPELINE (STOPPING OVERFITTING)
-    # ==============================================================================
-    print("\n🔥 Commencing regularized fine-tuning pass...")
+    fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+    out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
 
-    results = model.train(
-        data=data_yaml_path,
-        epochs=30,  # Shortened run: frozen features converge rapidly
-        imgsz=1088,  # Fixed multiple of 32 to optimize matrix alignment
+    print(f"\n🎬 Target Clip Source : {os.path.basename(video_path)} ({width}x{height} at {fps} FPS)")
+    print(f"📦 Tracking Profile   : Active ByteTrack temporal matching architecture")
+    print(f"⚙️ Running frame processing stream across {total_frames} target indices...")
+    print("------------------------------------------------------------------------------")
 
-        # HARDWARE CAPACITY ALLOCATION
-        batch=4,  # Kept at 4 to completely protect the RTX 4070 VRAM from Assigner matrices
-        device=0,  # Primary workstation GPU target
-        workers=4,  # Maximizing your Xeon processor threads safely (128GB RAM handles it easily)
-        cache=False,  # Stream out of your fast local storage dynamically
-        amp=True,  # Floating-Point 16 computational acceleration
+    start_time = time.time()
+    current_frame_idx = 0
 
-        # 🚨 THE PRODUCTION STRUCTURAL FIX
-        # This parameter locks layers 0 to 11 permanently.
-        # It forces the training process to use the rich, generalized VisDrone features
-        # for cars and pedestrians, allowing only the top layer heads to learn your forest environment.
-        freeze=12,
-        mosaic=0.0,
+    try:
+        # Run live tracking stream using memory-safe lazy generator loop
+        # We pass a low base confidence so ByteTrack can use its second-step association
+        # algorithm to preserve track paths when vehicles are heavily occluded by foliage.
+        results_generator = model.track(
+            source=video_path,
+            persist=True,
+            tracker="bytetrack.yaml",
+            imgsz=1088,  # Multiple of 32 optimization matching training tensors
+            conf=0.15,  # Relaxed base gate to feed occluded candidate boxes to the tracker
+            iou=0.45,  # NMS box overlap suppression control
+            stream=True,
+            device=0,  # RTX 4070 primary hardware core
+            verbose=False
+        )
 
-        # LOGGING AND PERSISTENCE
-        project=project_dir,
-        name=run_name,
-        exist_ok=True,
-        save=True,
-        plots=True  # Outputs your validation metrics curves directly to disk
-    )
+        for r in results_generator:
+            frame = r.orig_img
+            if frame is None:
+                break
 
-    print("\n==============================================================================")
-    print(f"🎉 SUCCESS: Model training concluded successfully.")
-    print(f"📦 Aligned weight assets secured locally within your project directories.")
-    print("==============================================================================")
+            annotated_frame = frame.copy()
+            boxes = r.boxes
+
+            # If the engine successfully establishes confirmed track paths, parse them
+            if boxes is not None and boxes.id is not None:
+                clss = boxes.cls.cpu().numpy().tolist()
+                confs = boxes.conf.cpu().numpy().tolist()
+                ids = boxes.id.cpu().numpy().tolist()
+                xyxy_coords = boxes.xyxy.cpu().numpy().astype(int)
+
+                for i in range(len(ids)):
+                    cls_id = int(clss[i])
+                    class_name = model.names[cls_id]
+                    conf = confs[i]
+                    track_id = int(ids[i])
+                    x1, y1, x2, y2 = xyxy_coords[i]
+
+                    # Distinguish targeted visual assets clearly using signature colors
+                    if cls_id in [0, 1]:  # pedestrian, people
+                        color = (255, 0, 0)  # Solid Blue for humans
+                    elif cls_id in [3, 4, 5, 8]:  # car, van, truck, bus
+                        color = (0, 255, 0)  # Solid Green for primary vehicles
+                    elif cls_id in [2, 9]:  # bicycle, motor
+                        color = (0, 255, 255)  # Yellow for two-wheelers
+                    else:
+                        color = (255, 255, 255)  # White for general background fallback objects
+
+                    # Render local workstation visual frame annotations
+                    cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), color, 2)
+                    label = f"{class_name} #{track_id} {conf:.2f}"
+                    cv2.putText(annotated_frame, label, (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+
+            out.write(annotated_frame)
+            current_frame_idx += 1
+
+            if show_live:
+                # Resize tracking output window to standard display size for live feedback loop
+                cv2.imshow("RTX 4070 Real-World Verification Loop", cv2.resize(annotated_frame, (1280, 720)))
+                if cv2.waitKey(1) & 0xFF == ord('q'):
+                    print("\n🛑 Pipeline manual shutdown shortcut caught from operator layout keyboard input.")
+                    break
+
+            if current_frame_idx % 200 == 0:
+                elapsed = time.time() - start_time
+                fps_current = current_frame_idx / elapsed
+                remaining_frames = total_frames - current_frame_idx
+                eta_seconds = remaining_frames / fps_current if fps_current > 0 else 0
+                print(
+                    f"📊 Tracking Progress: [{current_frame_idx}/{total_frames}] | Speed: {fps_current:.2f} FPS | ETA: {eta_seconds / 60:.1f}m")
+
+    except Exception as e:
+        print(f"\n🚨 Critical failure along localized runtime inference layer: {str(e)}")
+        raise e
+
+    finally:
+        out.release()
+        cv2.destroyAllWindows()
+        print("\n==============================================================================")
+        print(f"🎉 VERIFICATION COMPLETE: Frame processing terminated cleanly.")
+        print(f"📦 Localized track asset export secured at: {output_path}")
+        print("==============================================================================")
 
 
 if __name__ == '__main__':
-    # Adjust these raw path strings to match the exact absolute folders on your PC
-    LOCAL_DATA_YAML = r"C:\Drone_Project\data\Master_Forest_Dataset\data.yaml"
-    WORKSTATION_OUTPUT_DIR = r"C:\Drone_Project\models"
-    RUN_IDENTIFIER = "tier2_medium_frozen"
+    # Verify these workstation storage directories point cleanly to your local disk paths
+    LOCAL_WEIGHTS = r"C:\Drone_Project\models\forest_deployment_medium_frozen\weights\best.pt"
+    LOCAL_VIDEO_IN = r"C:\Users\User\Downloads\WhatsApp Video 2026-06-11 at 15.42.15.mp4"
+    LOCAL_VIDEO_OUT = r"C:\Users\User\Downloads\u_processed_forest_tracking.mp4"
 
-    run_workstation_training(
-        data_yaml_path=LOCAL_DATA_YAML,
-        project_dir=WORKSTATION_OUTPUT_DIR,
-        run_name=RUN_IDENTIFIER
+    run_real_world_verification(
+        weights_path=LOCAL_WEIGHTS,
+        video_path=LOCAL_VIDEO_IN,
+        output_path=LOCAL_VIDEO_OUT,
+        show_live=False  # Switch to True if you want a live playback window up on your screen
     )

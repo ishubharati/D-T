@@ -5,10 +5,11 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="dbbb12aa-f4a9-416a-9dd6-32ae898e5377" name="Changes" comment="V6 iteration">
-      <change afterPath="$PROJECT_DIR$/YOLO_training_sequence.py" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/sorter.py" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/YOLOxv5.1_Ishu.py" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/audit_labels.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/YOLOXv6_Ishu.py" beforeDir="false" afterPath="$PROJECT_DIR$/YOLOXv6_Ishu.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/YOLO_training_sequence.py" beforeDir="false" afterPath="$PROJECT_DIR$/YOLO_training_sequence.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -54,6 +55,7 @@
   "keyToString": {
     "Python.YOLOXv6_Ishu.executor": "Run",
     "Python.YOLO_training_sequence.executor": "Run",
+    "Python.YOLOxv5.1_Ishu.executor": "Run",
     "Python.sorter.executor": "Run",
     "RunOnceActivity.ShowReadmeOnStart": "true",
     "git-widget-placeholder": "master",
@@ -93,7 +95,15 @@
       <option name="project" value="LOCAL" />
       <updated>1784121679391</updated>
     </task>
-    <option name="localTasksCounter" value="3" />
+    <task id="LOCAL-00003" summary="V6 iteration">
+      <option name="closed" value="true" />
+      <created>1784194140548</created>
+      <option name="number" value="00003" />
+      <option name="presentableId" value="LOCAL-00003" />
+      <option name="project" value="LOCAL" />
+      <updated>1784194140548</updated>
+    </task>
+    <option name="localTasksCounter" value="4" />
     <servers />
   </component>
   <component name="Vcs.Log.Tabs.Properties">
