@@ -5,141 +5,232 @@ import cv2
 import torch
 from ultralytics import YOLO
 
+# ==============================================================================
+# DEPLOYMENT CONFIGURATION
+# ==============================================================================
+
+PERSON_CONF = 0.35
+VEHICLE_CONF = 0.40
+
+# Run at 640 first. If pedestrians are too small, change to 768.
+IMAGE_SIZE = 640
+
+TRACKER_FILE = "bytetrack.yaml"
+
 
 def run_real_world_verification(weights_path, video_path, output_path, show_live=False):
-    print("==============================================================================")
-    print("🖥️  LAUNCHING LOCAL WORKSTATION TRACKING DEPLOYMENT ENGINE")
-    print("==============================================================================")
+    print("=" * 80)
+    print("YOLO11x FOREST DEPLOYMENT")
+    print("=" * 80)
 
     if not torch.cuda.is_available():
-        print("❌ ERROR: CUDA GPU infrastructure not detected by PyTorch environment.")
+        print("CUDA not available.")
         sys.exit(1)
 
-    print(f"🚀 Workstation GPU Latched: {torch.cuda.get_device_name(0)}")
+    print(f"GPU : {torch.cuda.get_device_name(0)}")
 
     if not os.path.exists(weights_path):
-        raise FileNotFoundError(f"Target weights asset not found at local destination: {weights_path}")
-    if not os.path.exists(video_path):
-        raise FileNotFoundError(f"Source video footage file asset missing at: {video_path}")
+        raise FileNotFoundError(weights_path)
 
-    # Ensure output folder path exists cleanly
+    if not os.path.exists(video_path):
+        raise FileNotFoundError(video_path)
+
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
 
-    print("🧠 Loading sequence-regularized model weights...")
+    print("Loading model...")
     model = YOLO(weights_path)
 
-    # Read clip baseline dimensions
-    cap_meta = cv2.VideoCapture(video_path)
-    total_frames = int(cap_meta.get(cv2.CAP_PROP_FRAME_COUNT))
-    fps = int(cap_meta.get(cv2.CAP_PROP_FPS))
-    width = int(cap_meta.get(cv2.CAP_PROP_FRAME_WIDTH))
-    height = int(cap_meta.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    cap_meta.release()
+    cap = cv2.VideoCapture(video_path)
 
-    fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-    out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
-    print(f"\n🎬 Target Clip Source : {os.path.basename(video_path)} ({width}x{height} at {fps} FPS)")
-    print(f"📦 Tracking Profile   : Active ByteTrack temporal matching architecture")
-    print(f"⚙️ Running frame processing stream across {total_frames} target indices...")
-    print("------------------------------------------------------------------------------")
+    cap.release()
 
-    start_time = time.time()
-    current_frame_idx = 0
+    writer = cv2.VideoWriter(
+        output_path,
+        cv2.VideoWriter_fourcc(*"mp4v"),
+        fps,
+        (width, height),
+    )
+
+    print(f"Resolution : {width}x{height}")
+    print(f"Frames     : {total_frames}")
+    print(f"FPS        : {fps}")
+
+    start = time.time()
+    frame_no = 0
+
+    # Track confirmation
+    confirmed_tracks = {}
 
     try:
-        # Run live tracking stream using memory-safe lazy generator loop
-        # We pass a low base confidence so ByteTrack can use its second-step association
-        # algorithm to preserve track paths when vehicles are heavily occluded by foliage.
-        results_generator = model.track(
+
+        results = model.track(
             source=video_path,
+            stream=True,
             persist=True,
             tracker="bytetrack.yaml",
-            imgsz=1088,  # Multiple of 32 optimization matching training tensors
-            conf=0.15,  # Relaxed base gate to feed occluded candidate boxes to the tracker
-            iou=0.45,  # NMS box overlap suppression control
-            stream=True,
-            device=0,  # RTX 4070 primary hardware core
-            verbose=False
+            imgsz=640,
+            conf=0.25,
+            iou=0.45,
+            device=0,
+            half=True,
+            verbose=False,
         )
 
-        for r in results_generator:
+        for r in results:
+
             frame = r.orig_img
+
             if frame is None:
                 break
 
-            annotated_frame = frame.copy()
-            boxes = r.boxes
+            frame_no += 1
 
-            # If the engine successfully establishes confirmed track paths, parse them
-            if boxes is not None and boxes.id is not None:
-                clss = boxes.cls.cpu().numpy().tolist()
-                confs = boxes.conf.cpu().numpy().tolist()
-                ids = boxes.id.cpu().numpy().tolist()
-                xyxy_coords = boxes.xyxy.cpu().numpy().astype(int)
+            display = frame.copy()
 
-                for i in range(len(ids)):
-                    cls_id = int(clss[i])
-                    class_name = model.names[cls_id]
-                    conf = confs[i]
-                    track_id = int(ids[i])
-                    x1, y1, x2, y2 = xyxy_coords[i]
+            elapsed = time.time() - start
+            fps_live = frame_no / elapsed if elapsed > 0 else 0
 
-                    # Distinguish targeted visual assets clearly using signature colors
-                    if cls_id in [0, 1]:  # pedestrian, people
-                        color = (255, 0, 0)  # Solid Blue for humans
-                    elif cls_id in [3, 4, 5, 8]:  # car, van, truck, bus
-                        color = (0, 255, 0)  # Solid Green for primary vehicles
-                    elif cls_id in [2, 9]:  # bicycle, motor
-                        color = (0, 255, 255)  # Yellow for two-wheelers
+            cv2.putText(
+                display,
+                f"FPS : {fps_live:.1f}",
+                (20, 40),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1,
+                (0, 255, 0),
+                2,
+            )
+
+            if r.boxes is not None and r.boxes.id is not None:
+
+                ids = r.boxes.id.cpu().numpy().astype(int)
+                classes = r.boxes.cls.cpu().numpy().astype(int)
+                confs = r.boxes.conf.cpu().numpy()
+                coords = r.boxes.xyxy.cpu().numpy().astype(int)
+
+                for track_id, cls_id, conf, box in zip(ids, classes, confs, coords):
+
+                    name = model.names[cls_id]
+
+                    # ----------------------------
+                    # Class-specific confidence
+                    # ----------------------------
+
+                    if name == "pedestrian" and conf < PERSON_CONF:
+                        continue
+
+                    if name in ["car", "van", "truck", "bus"] and conf < VEHICLE_CONF:
+                        continue
+
+                    # ----------------------------
+                    # Very broad sanity check only
+                    # ----------------------------
+
+                    x1, y1, x2, y2 = box
+
+                    w = x2 - x1
+                    h = y2 - y1
+
+                    if w <= 0 or h <= 0:
+                        continue
+
+                    ratio = w / h
+
+                    if name == "pedestrian":
+                        if ratio < 0.20 or ratio > 6.0:
+                            continue
+
+                    elif name in ["car", "van", "truck", "bus"]:
+                        if ratio < 0.30 or ratio > 8.0:
+                            continue
+
+                    # ----------------------------
+                    # Track confirmation
+                    # ----------------------------
+
+                    confirmed_tracks.setdefault(track_id, 0)
+                    confirmed_tracks[track_id] += 1
+
+                    if confirmed_tracks[track_id] < 3:
+                        continue
+                    # ----------------------------
+                    # Colours
+                    # ----------------------------
+
+                    if name == "pedestrian":
+                        colour = (255, 0, 0)
+
+                    elif name in ["car", "van", "truck", "bus"]:
+                        colour = (0, 255, 0)
+
+                    elif name in ["motor", "bicycle"]:
+                        colour = (0, 255, 255)
+
                     else:
-                        color = (255, 255, 255)  # White for general background fallback objects
+                        colour = (255, 255, 255)
 
-                    # Render local workstation visual frame annotations
-                    cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), color, 2)
-                    label = f"{class_name} #{track_id} {conf:.2f}"
-                    cv2.putText(annotated_frame, label, (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+                    cv2.rectangle(display, (x1, y1), (x2, y2), colour, 2)
 
-            out.write(annotated_frame)
-            current_frame_idx += 1
+                    label = f"{name}  ID:{track_id}  {conf:.2f}"
+
+                    cv2.putText(
+                        display,
+                        label,
+                        (x1, max(y1 - 10, 20)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.6,
+                        colour,
+                        2,
+                    )
+
+            writer.write(display)
 
             if show_live:
-                # Resize tracking output window to standard display size for live feedback loop
-                cv2.imshow("RTX 4070 Real-World Verification Loop", cv2.resize(annotated_frame, (1280, 720)))
-                if cv2.waitKey(1) & 0xFF == ord('q'):
-                    print("\n🛑 Pipeline manual shutdown shortcut caught from operator layout keyboard input.")
+
+                cv2.imshow(
+                    "YOLO11x Forest Deployment",
+                    cv2.resize(display, (1280, 720)),
+                )
+
+                key = cv2.waitKey(1)
+
+                if key == ord("q"):
                     break
 
-            if current_frame_idx % 200 == 0:
-                elapsed = time.time() - start_time
-                fps_current = current_frame_idx / elapsed
-                remaining_frames = total_frames - current_frame_idx
-                eta_seconds = remaining_frames / fps_current if fps_current > 0 else 0
-                print(
-                    f"📊 Tracking Progress: [{current_frame_idx}/{total_frames}] | Speed: {fps_current:.2f} FPS | ETA: {eta_seconds / 60:.1f}m")
+            if frame_no % 200 == 0:
 
-    except Exception as e:
-        print(f"\n🚨 Critical failure along localized runtime inference layer: {str(e)}")
-        raise e
+                eta = (total_frames - frame_no) / fps_live if fps_live > 0 else 0
+
+                print(
+                    f"{frame_no}/{total_frames} | "
+                    f"{fps_live:.2f} FPS | "
+                    f"ETA {eta/60:.1f} min"
+                )
 
     finally:
-        out.release()
+
+        writer.release()
         cv2.destroyAllWindows()
-        print("\n==============================================================================")
-        print(f"🎉 VERIFICATION COMPLETE: Frame processing terminated cleanly.")
-        print(f"📦 Localized track asset export secured at: {output_path}")
-        print("==============================================================================")
+
+        print("\nFinished.")
+        print(output_path)
 
 
-if __name__ == '__main__':
-    # Verify these workstation storage directories point cleanly to your local disk paths
-    LOCAL_WEIGHTS = r"C:\Drone_Project\models\forest_deployment_medium_frozen\weights\best.pt"
+if __name__ == "__main__":
+
+    LOCAL_WEIGHTS = r"C:\Drone_Project\models\forest_yolo11x_stage1\weights\best.pt"
+
     LOCAL_VIDEO_IN = r"C:\Users\User\Downloads\WhatsApp Video 2026-06-11 at 15.42.15.mp4"
-    LOCAL_VIDEO_OUT = r"C:\Users\User\Downloads\u_processed_forest_tracking.mp4"
+
+    LOCAL_VIDEO_OUT = r"C:\Users\User\Downloads\utf_processed_forest_tracking.mp4"
 
     run_real_world_verification(
         weights_path=LOCAL_WEIGHTS,
         video_path=LOCAL_VIDEO_IN,
         output_path=LOCAL_VIDEO_OUT,
-        show_live=False  # Switch to True if you want a live playback window up on your screen
+        show_live=True,
     )
