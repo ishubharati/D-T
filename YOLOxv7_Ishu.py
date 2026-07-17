@@ -36,7 +36,6 @@ USAGE:
     py forest_test_calibrated.py --weights "C:\\Drone_Project\\models\\forest_yolo11x_stage1\\weights\\best.pt" --video "C:\\path\\to\\12000_frame_forest_video.mp4" --output_dir "C:\\Drone_Project\\diagnostics\\calibrated_1088"
 """
 
-import argparse
 import csv
 import time
 from pathlib import Path
@@ -69,39 +68,33 @@ def percentile_report(values, label, indent="      "):
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--weights", required=True)
-    ap.add_argument("--video", required=True)
-    ap.add_argument("--output_dir", required=True)
-    ap.add_argument("--imgsz", type=int, default=1088, help="Match training imgsz.")
-    ap.add_argument("--model_conf", type=float, default=0.10,
-                     help="Low internal YOLO confidence gate -- real gating happens via "
-                          "--pedestrian_conf / --vehicle_conf below. Kept low so we don't "
-                          "lose anything before our own filters get a chance to see it.")
-    ap.add_argument("--iou", type=float, default=0.45)
-    ap.add_argument("--pedestrian_conf", type=float, default=0.35)
-    ap.add_argument("--vehicle_conf", type=float, default=0.40)
-    ap.add_argument("--other_class_conf", type=float, default=0.40,
-                     help="Confidence threshold for classes that are neither pedestrian "
-                          "nor a vehicle class (e.g. motor, people, bicycle, tricycle, bus).")
-    ap.add_argument("--border_pct", type=float, default=0.05,
-                     help="OSD/telemetry exclusion zone as a fraction of frame size on each edge.")
-    ap.add_argument("--min_track_confirm", type=int, default=3,
-                     help="Number of consecutive passing detections on the same track ID "
-                          "before it is drawn/counted (matches your deployment scripts).")
-    ap.add_argument("--pedestrian_ratio_min", type=float, default=0.15)
-    ap.add_argument("--pedestrian_ratio_max", type=float, default=6.0)
-    ap.add_argument("--vehicle_ratio_min", type=float, default=0.25)
-    ap.add_argument("--vehicle_ratio_max", type=float, default=8.0)
-    ap.add_argument("--max_frames", type=int, default=None)
-    args = ap.parse_args()
+    # ===========================
+    # PYCHARM CONFIGURATION
+    # ===========================
+    WEIGHTS = r"C:\Drone_Project\models\forest_yolo11x_stage1\weights\best.pt"
+    VIDEO = r"C:\Users\User\Downloads\WhatsApp Video 2026-06-11 at 15.42.15.mp4"
+    OUTPUT_DIR = r"C:\Users\User\Downloads\calibrated_1088"
+
+    IMGSZ = 1088
+    MODEL_CONF = 0.10
+    IOU = 0.45
+    PEDESTRIAN_CONF = 0.35
+    VEHICLE_CONF = 0.40
+    OTHER_CLASS_CONF = 0.40
+    BORDER_PCT = 0.05
+    MIN_TRACK_CONFIRM = 3
+    PEDESTRIAN_RATIO_MIN = 0.15
+    PEDESTRIAN_RATIO_MAX = 6.0
+    VEHICLE_RATIO_MIN = 0.25
+    VEHICLE_RATIO_MAX = 8.0
+    MAX_FRAMES = None
 
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA not available.")
 
-    weights_path = Path(args.weights)
-    video_path = Path(args.video)
-    output_dir = Path(args.output_dir)
+    weights_path = Path(WEIGHTS)
+    video_path = Path(VIDEO)
+    output_dir = Path(OUTPUT_DIR)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if not weights_path.exists():
@@ -122,14 +115,14 @@ def main():
     cap.release()
 
     print(f"Video: {width}x{height} @ {fps:.1f}fps, {total_frames} frames")
-    print(f"Inference imgsz: {args.imgsz} (training used 1088)")
+    print(f"Inference imgsz: {IMGSZ} (training used 1088)")
 
     # active ROI after border exclusion
-    roi_x1 = args.border_pct * width
-    roi_y1 = args.border_pct * height
-    roi_x2 = (1 - args.border_pct) * width
-    roi_y2 = (1 - args.border_pct) * height
-    print(f"OSD exclusion zone: {args.border_pct*100:.0f}% border on all sides "
+    roi_x1 = BORDER_PCT * width
+    roi_y1 = BORDER_PCT * height
+    roi_x2 = (1 - BORDER_PCT) * width
+    roi_y2 = (1 - BORDER_PCT) * height
+    print(f"OSD exclusion zone: {BORDER_PCT*100:.0f}% border on all sides "
           f"(active ROI: x[{roi_x1:.0f}-{roi_x2:.0f}] y[{roi_y1:.0f}-{roi_y2:.0f}])")
 
     csv_path = output_dir / "raw_detections.csv"
@@ -162,7 +155,7 @@ def main():
     conf_ratio = defaultdict(list)
     conf_area_pct = defaultdict(list)
 
-    print(f"\nRunning tracked inference (model_conf={args.model_conf}, imgsz={args.imgsz})...")
+    print(f"\nRunning tracked inference (model_conf={MODEL_CONF}, imgsz={IMGSZ})...")
     start = time.time()
     frame_no = 0
 
@@ -171,16 +164,16 @@ def main():
         stream=True,
         persist=True,
         tracker="bytetrack.yaml",
-        conf=args.model_conf,
-        iou=args.iou,
-        imgsz=args.imgsz,
+        conf=MODEL_CONF,
+        iou=IOU,
+        imgsz=IMGSZ,
         device=0,
         verbose=False,
     )
 
     for r in results:
         frame_no += 1
-        if args.max_frames and frame_no > args.max_frames:
+        if MAX_FRAMES and frame_no > MAX_FRAMES:
             break
 
         frame = r.orig_img
@@ -216,11 +209,11 @@ def main():
 
                 # ---- confidence gate ----
                 if cls_name == "pedestrian":
-                    conf_thresh = args.pedestrian_conf
+                    conf_thresh = PEDESTRIAN_CONF
                 elif cls_name in VEHICLE_CLASSES:
-                    conf_thresh = args.vehicle_conf
+                    conf_thresh = VEHICLE_CONF
                 else:
-                    conf_thresh = args.other_class_conf
+                    conf_thresh = OTHER_CLASS_CONF
 
                 passed_confidence = conf >= conf_thresh
                 if passed_confidence:
@@ -233,9 +226,9 @@ def main():
 
                 # ---- loose aspect-ratio sanity check ----
                 if cls_name == "pedestrian":
-                    r_min, r_max = args.pedestrian_ratio_min, args.pedestrian_ratio_max
+                    r_min, r_max = PEDESTRIAN_RATIO_MIN, PEDESTRIAN_RATIO_MAX
                 elif cls_name in VEHICLE_CLASSES:
-                    r_min, r_max = args.vehicle_ratio_min, args.vehicle_ratio_max
+                    r_min, r_max = VEHICLE_RATIO_MIN, VEHICLE_RATIO_MAX
                 else:
                     r_min, r_max = 0.1, 10.0  # very loose default for other classes
 
@@ -255,7 +248,7 @@ def main():
                         # an otherwise-good track; only counts up on passes
                         pass
 
-                    if all_passed and confirmed_tracks[tid] >= args.min_track_confirm:
+                    if all_passed and confirmed_tracks[tid] >= MIN_TRACK_CONFIRM:
                         displayed = True
 
                 if displayed:
